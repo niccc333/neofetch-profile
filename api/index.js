@@ -196,7 +196,7 @@ function generateSvg(asciiLines, theme = 'auto', birdStats = null) {
 <text x="${xCenter}" y="590" ${textAttrs} text-anchor="middle" font-size="16px" font-weight="bold">
 ${escapeXml(birdStats.title)}
 </text>
-<text x="${xCenter}" y="615" ${textAttrs} text-anchor="middle" font-size="16px">
+<text x="${xCenter}" y="615" ${textAttrs} text-anchor="middle" font-size="16px" opacity="0.9">
 ${escapeXml(birdStats.stat1)}
 </text>
 <text x="${xCenter}" y="645" ${textAttrs} text-anchor="middle" font-size="16px">
@@ -204,7 +204,7 @@ ${escapeXml(birdStats.notableTitle)}
 </text>`;
     if (birdStats.rareBirds && birdStats.rareBirds.length > 0) {
       birdStats.rareBirds.forEach((bird, i) => {
-        birdSvg += `\n<text x="${xCenter}" y="${670 + (i * 20)}" ${textAttrs} text-anchor="middle" font-size="14px">\n${escapeXml(bird)}\n</text>`;
+        birdSvg += `\n<text x="${xCenter}" y="${670 + (i * 20)}" ${textAttrs} text-anchor="middle" font-size="14px" opacity="0.9">\n${escapeXml(bird)}\n</text>`;
       });
     }
   }
