@@ -16,6 +16,17 @@ const THEMES = {
   }
 };
 
+// Space between the card edges and its content, in px
+const MARGIN = 40;
+
+// "About me" section shown under the image. `gap` is the space above the line, in px.
+const ABOUT_ME = [
+  { text: 'I love game theory, art, skiing, and hiking', size: 16 },
+  { text: 'Co-founder of LeapSphere', size: 14, gap: 30 },
+  { text: 'Receptor of the Solana grant for MTL Minted (F26)', size: 14, gap: 20 },
+  { text: 'President of QUARCC, a Montreal-based community building quantitative finance projects', size: 14, gap: 20 }
+];
+
 // ASCII character set for image conversion (light to dark)
 const ASCII_CHARS = ' `.-\':_,^=;><+!rc*/z?sLTv)J7(|Fi{C}fI31tlu[neoZ5Yxjya]2ESwqkP6h9d4VpOGbUAKXHm8RD#$Bg0MNWQ%&@';
 
@@ -158,12 +169,14 @@ function generateSvg(asciiLines, theme = 'auto', birdStats = null) {
   const isAuto = !theme || theme === 'auto';
   const colors = isAuto ? null : (THEMES[theme] || THEMES['github-dark']);
 
-  // Center ascii
+  // Image and artist line are centered; all other text is left-aligned at MARGIN
+  const x = MARGIN;
   const xCenter = 492;
-  const textAnchor = ' text-anchor="middle"';
+  const asciiTop = MARGIN + 16;
+  const asciiLineHeight = 16;
 
   const asciiSvg = asciiLines.map((lineData, i) => {
-    const y = 100 + i * 16;
+    const y = asciiTop + i * asciiLineHeight;
     let lineContent = '';
     let currentColor = null;
     let buffer = '';
@@ -186,28 +199,35 @@ function generateSvg(asciiLines, theme = 'auto', birdStats = null) {
     return `<tspan x="${xCenter}" y="${y}">${lineContent}</tspan>`;
   }).join('\n');
 
-  let birdSvg = '';
-  let svgHeight = 600;
+  // Text below the image, top to bottom. `gap` is the distance from the previous baseline.
+  // Body text is dimmed; headings stay at full opacity.
+  const lines = [
+    { text: 'Artist: Бато Дугаржапов', gap: 26, size: 14, dim: true, center: true }
+  ];
+
+  ABOUT_ME.forEach((item, i) => {
+    lines.push({ text: item.text, gap: i === 0 ? 40 : item.gap, size: item.size, dim: true });
+  });
+
   if (birdStats) {
-    svgHeight = 750;
-    // In auto mode colors come from CSS classes; in forced mode use static fills.
-    const textAttrs = isAuto ? 'class="card-text"' : `fill="${colors.text}"`;
-    birdSvg = `
-<text x="${xCenter}" y="590" ${textAttrs} text-anchor="middle" font-size="16px" font-weight="bold">
-${escapeXml(birdStats.title)}
-</text>
-<text x="${xCenter}" y="615" ${textAttrs} text-anchor="middle" font-size="16px" opacity="0.9">
-${escapeXml(birdStats.stat1)}
-</text>
-<text x="${xCenter}" y="645" ${textAttrs} text-anchor="middle" font-size="16px">
-${escapeXml(birdStats.notableTitle)}
-</text>`;
-    if (birdStats.rareBirds && birdStats.rareBirds.length > 0) {
-      birdStats.rareBirds.forEach((bird, i) => {
-        birdSvg += `\n<text x="${xCenter}" y="${670 + (i * 20)}" ${textAttrs} text-anchor="middle" font-size="14px" opacity="0.9">\n${escapeXml(bird)}\n</text>`;
-      });
-    }
+    lines.push({ text: birdStats.title, gap: 40, size: 16, bold: true });
+    lines.push({ text: birdStats.stat1, gap: 25, size: 16, dim: true });
+    lines.push({ text: birdStats.notableTitle, gap: 30, size: 16 });
+    (birdStats.rareBirds || []).forEach((bird, i) => {
+      lines.push({ text: bird, gap: i === 0 ? 25 : 20, size: 14, dim: true });
+    });
   }
+
+  // In auto mode colors come from CSS classes; in forced mode use static fills.
+  const textAttrs = isAuto ? 'class="card-text"' : `fill="${colors.text}"`;
+  let y = asciiTop + (asciiLines.length - 1) * asciiLineHeight;
+  const textSvg = lines.map(line => {
+    y += line.gap;
+    const extra = (line.bold ? ' font-weight="bold"' : '') + (line.dim ? ' opacity="0.95"' : '');
+    const pos = line.center ? `x="${xCenter}" y="${y}" text-anchor="middle"` : `x="${x}" y="${y}"`;
+    return `<text ${pos} ${textAttrs} font-size="${line.size}px"${extra}>${escapeXml(line.text)}</text>`;
+  }).join('\n');
+  const svgHeight = y + MARGIN;
 
   if (isAuto) {
     // Adaptive SVG: background + foreground follow the viewer's
@@ -229,12 +249,10 @@ text, tspan { white-space: pre; }
   .card-text { fill: ${dark.text}; }
 }
 </style>
-<text x="${xCenter}" y="100" class="ascii-fill"${textAnchor}>
+<text class="ascii-fill" text-anchor="middle">
 ${asciiSvg}
 </text>
-<text x="${xCenter}" y="550" class="card-text" text-anchor="middle" font-size="20px">
-Artist: Бато Дугаржапов
-</text>${birdSvg}
+${textSvg}
 </svg>`;
   }
 
@@ -248,12 +266,10 @@ Artist: Бато Дугаржапов
 }
 text, tspan { white-space: pre; }
 </style>
-<text x="${xCenter}" y="100" fill="${colors.ascii}"${textAnchor}>
+<text fill="${colors.ascii}" text-anchor="middle">
 ${asciiSvg}
 </text>
-<text x="${xCenter}" y="550" fill="${colors.text}" text-anchor="middle" font-size="20px">
-Artist: Бато Дугаржапов
-</text>${birdSvg}
+${textSvg}
 </svg>`;
 }
 
