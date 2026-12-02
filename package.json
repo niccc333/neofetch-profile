@@ -4,7 +4,6 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "jimp": "^1.6.0",
-    "sharp": "^0.35.3"
+    "jimp": "^1.6.0"
   }
 }

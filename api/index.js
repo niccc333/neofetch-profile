@@ -1,217 +1,89 @@
 // Neofetch Profile API - Vercel Serverless Function
-// Generates SVG stats card for GitHub users
+// Renders a random image from Slideshow/ as colored ASCII art, plus Montreal bird stats, as an SVG
 
+import fs from 'fs';
+import path from 'path';
 import { Jimp } from 'jimp';
-import sharp from 'sharp';
 
 const THEMES = {
   'github-dark': {
     bg: '#161b22',
-    key: '#0000FF',
-    val: '#0000FF',
-    sep: '#0000FF',
-    add: '#0000FF',
-    del: '#0000FF',
     ascii: '#0000FF',
     text: '#0000FF'
   },
   'github-light': {
     bg: '#f6f8fa',
-    key: '#0000FF',
-    val: '#0000FF',
-    sep: '#0000FF',
-    add: '#0000FF',
-    del: '#0000FF',
     ascii: '#0000FF',
     text: '#0000FF'
   }
 };
 
 // ASCII character set for image conversion (light to dark)
-const ASCII_CHARS = ' .`"^-+*o3)[]{}?#%@M';
+const ASCII_CHARS = ' `.-\':_,^=;><+!rc*/z?sLTv)J7(|Fi{C}fI31tlu[neoZ5Yxjya]2ESwqkP6h9d4VpOGbUAKXHm8RD#$Bg0MNWQ%&@';
 
 // Convert RGB to hex color
 function rgbToHex(r, g, b) {
   return '#' + [r, g, b].map(x => x.toString(16).padStart(2, '0')).join('');
 }
 
-// Helper to parse offset value (supports "10px", "50%", or just numbers)
-// For ASCII grid: percentage is relative to grid dimension, px is scaled (10px ≈ 1 char)
-function parseOffset(value, dimension) {
-  if (value === undefined || value === null) return 0;
-  if (typeof value === 'number') return Math.round(value);
-  if (typeof value !== 'string') return 0;
-
-  value = value.trim();
-  if (value.endsWith('%')) {
-    const percent = parseFloat(value) / 100;
-    return Math.round(dimension * percent);
-  }
-  if (value.endsWith('px')) {
-    // Scale px to character units (10px ≈ 1 character)
-    const px = parseInt(value, 10) || 0;
-    return Math.round(px / 10);
-  }
-  // Plain number = character units
-  return Math.round(parseInt(value, 10) || 0);
-}
-
-// Convert avatar image to ASCII art
-// Pipeline: Load, Contain,  Scale, Offset, ASCII, Crop
-async function avatarToAscii(avatarUrl, maxHeight = 25, maxWidth = 38, respectTransparency = false, colored = false, imageScale = 1, removeBackground = false, offsetX = 0, offsetY = 0) {
-  const gridWidth = maxWidth;
-  const gridHeight = maxHeight;
-
-  // Handle imageScale = 0 (don't render)
-  if (imageScale <= 0) {
-    if (colored) {
-      const emptyLine = Array(gridWidth).fill({ char: ' ', color: null });
-      return { colored: true, lines: Array(gridHeight).fill(null).map(() => [...emptyLine]) };
-    }
-    return Array(gridHeight).fill(' '.repeat(gridWidth));
-  }
-
+// Convert an image file to colored ASCII art
+// Pipeline: Load, Crop transparent padding, Contain, ASCII
+async function imageToAscii(imagePath, gridHeight, gridWidth) {
   try {
-    // STEP 1: Load image (full size including transparent areas)
-    let image;
-    const isSvg = avatarUrl.toLowerCase().endsWith('.svg');
+    const image = await Jimp.read(imagePath);
 
-    if (isSvg) {
-      const response = await fetch(avatarUrl);
-      const svgBuffer = Buffer.from(await response.arrayBuffer());
-      const pngBuffer = await sharp(svgBuffer, { density: 300 }).png().toBuffer();
-      image = await Jimp.read(pngBuffer);
-    } else {
-      image = await Jimp.read(avatarUrl);
-    }
+    // Crop to bounding box of opaque pixels so the content fills the grid
+    let minX = image.width, minY = image.height, maxX = 0, maxY = 0;
+    let hasOpaquePixels = false;
 
-    // Remove background if requested
-    if (removeBackground) {
-      const w = image.width;
-      const h = image.height;
-      const tolerance = 30;
-
-      const corners = [
-        image.getPixelColor(0, 0),
-        image.getPixelColor(w - 1, 0),
-        image.getPixelColor(0, h - 1),
-        image.getPixelColor(w - 1, h - 1)
-      ];
-
-      const cornerColors = corners.map(c => ({
-        r: (c >> 24) & 0xFF,
-        g: (c >> 16) & 0xFF,
-        b: (c >> 8) & 0xFF
-      }));
-
-      const bgColor = {
-        r: Math.round(cornerColors.reduce((sum, c) => sum + c.r, 0) / 4),
-        g: Math.round(cornerColors.reduce((sum, c) => sum + c.g, 0) / 4),
-        b: Math.round(cornerColors.reduce((sum, c) => sum + c.b, 0) / 4)
-      };
-
-      for (let y = 0; y < h; y++) {
-        for (let x = 0; x < w; x++) {
-          const pixel = image.getPixelColor(x, y);
-          const r = (pixel >> 24) & 0xFF;
-          const g = (pixel >> 16) & 0xFF;
-          const b = (pixel >> 8) & 0xFF;
-          const diff = Math.sqrt(
-            Math.pow(r - bgColor.r, 2) +
-            Math.pow(g - bgColor.g, 2) +
-            Math.pow(b - bgColor.b, 2)
-          );
-          if (diff <= tolerance) {
-            image.setPixelColor(0x00000000, x, y);
-          }
+    for (let y = 0; y < image.height; y++) {
+      for (let x = 0; x < image.width; x++) {
+        const a = image.getPixelColor(x, y) & 0xFF;
+        if (a >= 128) {
+          hasOpaquePixels = true;
+          minX = Math.min(minX, x);
+          minY = Math.min(minY, y);
+          maxX = Math.max(maxX, x);
+          maxY = Math.max(maxY, y);
         }
       }
     }
 
-    // STEP 1.5: For images with transparency, crop to bounding box of opaque pixels
-    // This removes transparent padding so the actual content fills the grid
-    // Skip this if removeBackground is enabled - user wants to keep original size
-    if (respectTransparency && !removeBackground) {
-      let minX = image.width, minY = image.height, maxX = 0, maxY = 0;
-      let hasOpaquePixels = false;
-
-      for (let y = 0; y < image.height; y++) {
-        for (let x = 0; x < image.width; x++) {
-          const color = image.getPixelColor(x, y);
-          const a = color & 0xFF;
-          if (a >= 128) {
-            hasOpaquePixels = true;
-            minX = Math.min(minX, x);
-            minY = Math.min(minY, y);
-            maxX = Math.max(maxX, x);
-            maxY = Math.max(maxY, y);
-          }
-        }
-      }
-
-      if (hasOpaquePixels && (minX > 0 || minY > 0 || maxX < image.width - 1 || maxY < image.height - 1)) {
-        const cropW = maxX - minX + 1;
-        const cropH = maxY - minY + 1;
-        image.crop({ x: minX, y: minY, w: cropW, h: cropH });
-      }
+    if (hasOpaquePixels && (minX > 0 || minY > 0 || maxX < image.width - 1 || maxY < image.height - 1)) {
+      image.crop({ x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 });
     }
 
-    // STEP 2: CONTAIN mode - fit image in grid area, keep aspect ratio, center
-    // Grid is gridWidth x gridHeight characters
-    // Each character is visually charAspect wide by 1 tall (charAspect = 0.5)
-    // So grid visual area is (gridWidth * charAspect) x gridHeight = 19 x 25
+    // CONTAIN mode - fit image in grid area, keep aspect ratio, center
+    // Each character is visually half as wide as it is tall
     const charAspect = 0.5;
-    const gridVisualWidth = gridWidth * charAspect;  // 38 * 0.5 = 19
-    const gridVisualHeight = gridHeight;              // 25
-
-    // Image aspect ratio
+    const gridVisualWidth = gridWidth * charAspect;
+    const gridVisualHeight = gridHeight;
     const imgAspect = image.width / image.height;
 
-    // Calculate how to fit image in grid visual area (contain mode)
-    // Scale factor to fit entirely within grid
     let visualWidth, visualHeight;
     if (imgAspect > gridVisualWidth / gridVisualHeight) {
-      // Image is wider - fit by width
       visualWidth = gridVisualWidth;
       visualHeight = gridVisualWidth / imgAspect;
     } else {
-      // Image is taller - fit by height
       visualHeight = gridVisualHeight;
       visualWidth = gridVisualHeight * imgAspect;
     }
 
-    // Convert visual dimensions to character dimensions
-    let baseCharWidth = visualWidth / charAspect;   // visual width -> char columns
-    let baseCharHeight = visualHeight;               // visual height -> char rows
-
-    // STEP 3: Apply scale (from center, no crop)
-    const scaledCharWidth = Math.round(baseCharWidth * imageScale);
-    const scaledCharHeight = Math.round(baseCharHeight * imageScale);
-
     // Resize image to character grid dimensions (1 pixel per character)
-    image.resize({ w: scaledCharWidth, h: scaledCharHeight });
+    const charWidth = Math.round(visualWidth / charAspect);
+    const charHeight = Math.round(visualHeight);
+    image.resize({ w: charWidth, h: charHeight });
 
-    // STEP 4 & 5: Apply offset and prepare for ASCII conversion
-    const parsedOffsetX = parseOffset(offsetX, gridWidth);
-    const parsedOffsetY = parseOffset(offsetY, gridHeight);
+    const imgStartX = Math.round((gridWidth - charWidth) / 2);
+    const imgStartY = Math.round((gridHeight - charHeight) / 2);
 
-    // Calculate where to place the image (centered + offset)
-    const imgStartX = Math.round((gridWidth - scaledCharWidth) / 2) + parsedOffsetX;
-    const imgStartY = Math.round((gridHeight - scaledCharHeight) / 2) + parsedOffsetY;
-
-    // STEP 6 & 7: Convert to ASCII and crop to grid
-    // We iterate over the grid and sample from the image at the corresponding position
-    const contrast = 1.2;
-    const ASCII_CHARS = ' `.-\':_,^=;><+!rc*/z?sLTv)J7(|Fi{C}fI31tlu[neoZ5Yxjya]2ESwqkP6h9d4VpOGbUAKXHm8RD#$Bg0MNWQ%&@';
-
-    // Calculate average luminance for inversion decision
+    // Average luminance decides whether to invert (dark images get inverted)
     let totalLuma = 0;
     let pixelCount = 0;
     for (let y = 0; y < image.height; y++) {
       for (let x = 0; x < image.width; x++) {
         const color = image.getPixelColor(x, y);
-        const a = color & 0xFF;
-        if (a >= 128) {
+        if ((color & 0xFF) >= 128) {
           const r = (color >> 24) & 0xFF;
           const g = (color >> 16) & 0xFF;
           const b = (color >> 8) & 0xFF;
@@ -222,29 +94,22 @@ async function avatarToAscii(avatarUrl, maxHeight = 25, maxWidth = 38, respectTr
     }
     const avgLuma = pixelCount > 0 ? totalLuma / pixelCount : 128;
     const shouldInvert = avgLuma < 128;
+    const contrast = 1.2;
 
-    let lines = [];
-
+    const lines = [];
     for (let gridY = 0; gridY < gridHeight; gridY++) {
-      let lineData = colored ? [] : '';
+      const lineData = [];
 
       for (let gridX = 0; gridX < gridWidth; gridX++) {
-        // Calculate corresponding position in the image
         const imgX = gridX - imgStartX;
         const imgY = gridY - imgStartY;
 
-        // Check if this grid position maps to a valid image pixel
+        // Outside image bounds - render as space
         if (imgX < 0 || imgX >= image.width || imgY < 0 || imgY >= image.height) {
-          // Outside image bounds - render as space
-          if (colored) {
-            lineData.push({ char: ' ', color: null });
-          } else {
-            lineData += ' ';
-          }
+          lineData.push({ char: ' ', color: null });
           continue;
         }
 
-        // Sample the image
         const color = image.getPixelColor(imgX, imgY);
         const r = (color >> 24) & 0xFF;
         const g = (color >> 16) & 0xFF;
@@ -253,16 +118,11 @@ async function avatarToAscii(avatarUrl, maxHeight = 25, maxWidth = 38, respectTr
 
         // Transparent pixel - render as space
         if (a < 128) {
-          if (colored) {
-            lineData.push({ char: ' ', color: null });
-          } else {
-            lineData += ' ';
-          }
+          lineData.push({ char: ' ', color: null });
           continue;
         }
 
-        // Calculate luminance and map to ASCII character
-        let luma = 0.299 * r + 0.587 * g + 0.114 * b;
+        const luma = 0.299 * r + 0.587 * g + 0.114 * b;
         let adjustedLuma = (luma - 128) * contrast + 128;
         adjustedLuma = Math.max(0, Math.min(255, adjustedLuma));
         if (shouldInvert) {
@@ -270,28 +130,18 @@ async function avatarToAscii(avatarUrl, maxHeight = 25, maxWidth = 38, respectTr
         }
 
         const charIndex = Math.floor(adjustedLuma / 255 * (ASCII_CHARS.length - 1));
-        const char = ASCII_CHARS[charIndex];
-
-        if (colored) {
-          lineData.push({ char, color: rgbToHex(r, g, b) });
-        } else {
-          lineData += char;
-        }
+        lineData.push({ char: ASCII_CHARS[charIndex], color: rgbToHex(r, g, b) });
       }
 
       lines.push(lineData);
     }
 
-    return colored ? { colored: true, lines } : lines;
+    return lines;
   } catch (error) {
-    console.error('Failed to convert avatar:', error);
+    console.error('Failed to convert image:', error);
     return null;
   }
 }
-
-// Default ASCII art (fallback)
-// Empty ASCII fallback (38 chars x 25 lines)
-const DEFAULT_ASCII = Array(25).fill('3'.repeat(38));
 
 // Helper to escape XML special characters
 function escapeXml(str) {
@@ -304,7 +154,7 @@ function escapeXml(str) {
     .replace(/'/g, '&apos;');
 }
 
-export function generateSimpleSvg(asciiArt, theme = 'auto', birdStats = null) {
+function generateSvg(asciiLines, theme = 'auto', birdStats = null) {
   const light = THEMES['github-light'];
   const dark = THEMES['github-dark'];
   const isAuto = !theme || theme === 'auto';
@@ -314,54 +164,35 @@ export function generateSimpleSvg(asciiArt, theme = 'auto', birdStats = null) {
   const xCenter = 492;
   const textAnchor = ' text-anchor="middle"';
 
-  let asciiLines;
-  const isColored = asciiArt && asciiArt.colored;
+  const asciiSvg = asciiLines.map((lineData, i) => {
+    const y = 100 + i * 16;
+    let lineContent = '';
+    let currentColor = null;
+    let buffer = '';
 
-  if (isColored) {
-    asciiLines = asciiArt.lines.map((lineData, i) => {
-      const y = 100 + i * 16;
-      let lineContent = '';
-      let currentColor = null;
-      let buffer = '';
-
-      for (const { char, color } of lineData) {
-        if (color === currentColor) {
-          buffer += escapeXml(char);
-        } else {
-          if (buffer) {
-            if (currentColor) {
-              lineContent += `<tspan fill="${currentColor}">${buffer}</tspan>`;
-            } else {
-              lineContent += buffer;
-            }
-          }
-          buffer = escapeXml(char);
-          currentColor = color;
+    for (const { char, color } of lineData) {
+      if (color === currentColor) {
+        buffer += escapeXml(char);
+      } else {
+        if (buffer) {
+          lineContent += currentColor ? `<tspan fill="${currentColor}">${buffer}</tspan>` : buffer;
         }
+        buffer = escapeXml(char);
+        currentColor = color;
       }
-      if (buffer) {
-        if (currentColor) {
-          lineContent += `<tspan fill="${currentColor}">${buffer}</tspan>`;
-        } else {
-          lineContent += buffer;
-        }
-      }
+    }
+    if (buffer) {
+      lineContent += currentColor ? `<tspan fill="${currentColor}">${buffer}</tspan>` : buffer;
+    }
 
-      return `<tspan x="${xCenter}" y="${y}">${lineContent}</tspan>`;
-    }).join('\n');
-  } else {
-    asciiLines = asciiArt.map((line, i) => {
-      const y = 100 + i * 16;
-      return `<tspan x="${xCenter}" y="${y}">${escapeXml(line)}</tspan>`;
-    }).join('\n');
-  }
+    return `<tspan x="${xCenter}" y="${y}">${lineContent}</tspan>`;
+  }).join('\n');
 
   let birdSvg = '';
   let svgHeight = 600;
   if (birdStats) {
     svgHeight = 750;
     // In auto mode colors come from CSS classes; in forced mode use static fills.
-    // NB: colors is null in auto mode, so resolve the fill lazily per branch.
     const textAttrs = isAuto ? 'class="card-text"' : `fill="${colors.text}"`;
     birdSvg = `
 <text x="${xCenter}" y="590" ${textAttrs} text-anchor="middle" font-size="16px" font-weight="bold">
@@ -384,7 +215,7 @@ ${escapeXml(birdStats.notableTitle)}
     // Adaptive SVG: background + foreground follow the viewer's
     // prefers-color-scheme, so a single URL works in both GitHub themes.
     // Light palette is the default; dark palette applies inside the media query.
-    const svg = `<?xml version='1.0' encoding='UTF-8'?>
+    return `<?xml version='1.0' encoding='UTF-8'?>
 <svg xmlns="http://www.w3.org/2000/svg" font-family="Consolas,Monaco,monospace" width="985px" height="${svgHeight}px" font-size="16px">
 <style>
 @font-face {
@@ -404,17 +235,15 @@ text, tspan { white-space: pre; }
 </style>
 <rect width="985px" height="${svgHeight}px" class="card-bg" rx="15"/>
 <text x="${xCenter}" y="100" class="ascii-fill"${textAnchor}>
-${asciiLines}
+${asciiSvg}
 </text>
 <text x="${xCenter}" y="550" class="card-text" text-anchor="middle" font-size="20px">
 Artist: Бато Дугаржапов
 </text>${birdSvg}
 </svg>`;
-
-    return svg;
   }
 
-  const svg = `<?xml version='1.0' encoding='UTF-8'?>
+  return `<?xml version='1.0' encoding='UTF-8'?>
 <svg xmlns="http://www.w3.org/2000/svg" font-family="Consolas,Monaco,monospace" width="985px" height="${svgHeight}px" font-size="16px">
 <style>
 @font-face {
@@ -426,18 +255,13 @@ text, tspan { white-space: pre; }
 </style>
 <rect width="985px" height="${svgHeight}px" fill="${colors.bg}" rx="15"/>
 <text x="${xCenter}" y="100" fill="${colors.ascii}"${textAnchor}>
-${asciiLines}
+${asciiSvg}
 </text>
 <text x="${xCenter}" y="550" fill="${colors.text}" text-anchor="middle" font-size="20px">
 Artist: Бато Дугаржапов
 </text>${birdSvg}
 </svg>`;
-
-  return svg;
 }
-
-import fs from 'fs';
-import path from 'path';
 
 async function getBirdStats(apiKey) {
   if (!apiKey) {
@@ -492,16 +316,15 @@ async function getBirdStats(apiKey) {
       }
     }
 
-    const displayDate = targetDateStr === todayStr ? todayStr : `${targetDateStr}`;
-    let birdStatTitle = `Montreal bird stats on ${displayDate}:`;
-    let birdStat1 = mostFrequentBird
+    const birdStatTitle = `Montreal bird stats on ${targetDateStr}:`;
+    const birdStat1 = mostFrequentBird
       ? `Most seen: ${mostFrequentBird} (x${maxCount})`
       : `Probably a pigeon.`;
 
     // Notable birds
     const notableUrl = `https://api.ebird.org/v2/data/obs/${regionCode}/recent/notable?back=3`;
     const notableResponse = await fetch(notableUrl, { headers });
-    let rareBirdsLines = [];
+    const rareBirdsLines = [];
 
     if (notableResponse.ok) {
       const notableObservations = await notableResponse.json();
@@ -567,23 +390,18 @@ export default async function handler(req, res) {
     }
 
     // Select a random image every time
-    const randomIndex = Math.floor(Math.random() * files.length);
-    const selectedFile = files[randomIndex];
+    const selectedFile = files[Math.floor(Math.random() * files.length)];
     const imagePath = path.join(slideshowDir, selectedFile);
 
-    // Generate ASCII
-    // Using larger height/width since we have the whole SVG for it
-    const asciiArt = await avatarToAscii(imagePath, 25, 60, true, true, 1.0, false, 0, 0);
+    const asciiArt = await imageToAscii(imagePath, 25, 60);
 
     if (!asciiArt) {
       throw new Error('Failed to generate ASCII art');
     }
 
-    // Fetch bird stats
-    const EBIRD_API_KEY = process.env.EBIRD_API_KEY;
-    const birdStats = await getBirdStats(EBIRD_API_KEY);
+    const birdStats = await getBirdStats(process.env.EBIRD_API_KEY);
 
-    const svg = generateSimpleSvg(asciiArt, theme, birdStats);
+    const svg = generateSvg(asciiArt, theme, birdStats);
 
     // Disable caching to change image on every load
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
@@ -595,5 +413,3 @@ export default async function handler(req, res) {
     res.status(500).json({ error: error.message });
   }
 }
-
-
