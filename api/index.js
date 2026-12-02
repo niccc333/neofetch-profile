@@ -7,12 +7,10 @@ import { Jimp } from 'jimp';
 
 const THEMES = {
   'github-dark': {
-    bg: '#161b22',
     ascii: '#0000FF',
     text: '#0000FF'
   },
   'github-light': {
-    bg: '#f6f8fa',
     ascii: '#0000FF',
     text: '#0000FF'
   }
@@ -224,16 +222,13 @@ ${escapeXml(birdStats.notableTitle)}
   font-display: swap;
 }
 text, tspan { white-space: pre; }
-.card-bg { fill: ${light.bg}; }
 .ascii-fill { fill: ${light.ascii}; }
 .card-text { fill: ${light.text}; }
 @media (prefers-color-scheme: dark) {
-  .card-bg { fill: ${dark.bg}; }
   .ascii-fill { fill: ${dark.ascii}; }
   .card-text { fill: ${dark.text}; }
 }
 </style>
-<rect width="985px" height="${svgHeight}px" class="card-bg" rx="15"/>
 <text x="${xCenter}" y="100" class="ascii-fill"${textAnchor}>
 ${asciiSvg}
 </text>
@@ -253,7 +248,6 @@ Artist: Бато Дугаржапов
 }
 text, tspan { white-space: pre; }
 </style>
-<rect width="985px" height="${svgHeight}px" fill="${colors.bg}" rx="15"/>
 <text x="${xCenter}" y="100" fill="${colors.ascii}"${textAnchor}>
 ${asciiSvg}
 </text>
